@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>تحديث مركز العمليات للصحة</title>
+    <link rel="icon" type="image/png" href="./public/logo-left.png" />
+</head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./src/main.jsx"></script>
+  
+<script>
+// v96: Robust generator
+(function(){
+  var codeRe = /\b(?:DA-?\d{1,3}|DS-?\d{1,3}|D-?\d{1,3}|A-?\d{1,3}|V-?\d{1,3}|N-\d{1,3}|T-?\d{1,3}|C-?\d{1,3}|\d{1,4})\b/i;
+
+  function txt(el){ return (el && (el.value!==undefined ? el.value : el.textContent) || '').trim(); }
+
+  function canonicalizeStatus(s){
+    if(!s) return '';
+    s=(s+'').replace(/[\u2013\u2014\u2212\-]+/g,'-').replace(/\s*-\s*/g,' - ').replace(/\s+/g,' ').trim();
+    if(/خارج\s*الخدمة/.test(s)) return 'خارج الخدمة';
+    if(/في\s*الميدان/.test(s) && !/مشغول/.test(s)) return 'في الميدان';
+    if(/تدريب/.test(s)) return 'مشغول - تدريب';
+    if(/اختبار/.test(s)) return 'مشغول - اختبار';
+    if(/مشغول/.test(s)) return 'مشغول';
+    return s;
+  }
+
+  function gatherRowContainers(){
+    // Any <select> likely inside a row container
+    var sels=[].slice.call(document.querySelectorAll('select'));
+    var set=new Set(); var rows=[];
+    sels.forEach(function(sel){
+      var c = sel.closest('tr') || sel.closest('.row') || sel.closest('.item') || sel.closest('.item-row')
+           || sel.closest('.flex') || sel.closest('li') || sel.closest('div');
+      if(c && !set.has(c)){ set.add(c); rows.push(c); }
+    });
+    return rows;
+  }
+
+  function parseRows(){
+    var containers = gatherRowContainers();
+    var out=[];
+    containers.forEach(function(c){
+      // collect within container
+      var inputs = [].slice.call(c.querySelectorAll('input[type="text"], input[type="search"]'));
+      var selects = [].slice.call(c.querySelectorAll('select'));
+      // guess name/code by placeholder
+      var name='', code='';
+      inputs.forEach(function(inp){
+        var ph=(inp.getAttribute('placeholder')||'').trim();
+        var val=txt(inp);
+        if(!val) return;
+        if(/كود|code/i.test(ph)) code=val;
+        else name=val;
+      });
+      // status/location from selects
+      var status='', location='';
+      selects.forEach(function(sel){
+        var opt=sel.options[sel.selectedIndex||0];
+        var t=(opt?opt.text:sel.value)||'';
+        t=t.trim();
+        var can=canonicalizeStatus(t);
+        if(can==='في الميدان' || can==='مشغول' || can==='مشغول - تدريب' || can==='مشغول - اختبار' || can==='خارج الخدمة'){
+          status=can;
+        }else if(t){ location=t; }
+      });
+      if(name || code || status || location){
+        out.push({name:name, code:code, status:status, location:location});
+      }
+    });
+    // filter empties
+    out = out.filter(function(r){ return r.name || r.code; });
+    return out;
+  }
+
+  function readByPlaceholder(word){
+    var val='';
+    document.querySelectorAll('input[type="text"], input[type="search"], textarea').forEach(function(inp){
+      var ph=(inp.getAttribute('placeholder')||'').trim();
+      if(new RegExp(word).test(ph) && !val) val = txt(inp);
+    });
+    return val;
+  }
+
+  function readRecipient(){ return readByPlaceholder('المستلم'); }
+  function readDeputy(){ return readByPlaceholder('النائب'); }
+
+  function stripLineSuffix(s){
+    return s.replace(/\s*\|\s*\([^)]*\)/g,'').replace(/\s*\+\s*\([^)]*\)/g,'').replace(/\s{2,}/g,' ').trim();
+  }
+
+  function renderLine(base, st, loc){
+    if(st==='خارج الخدمة'){ return base; }
+    if(st==='في الميدان' || !st){
+      if(loc && !/^(?:لا\s*شيء|لا-?شيء)$/i.test(loc)) return base + " | ( في الميدان ) + ( " + loc + " )";
+      return base;
+    }
+    var chunk = " | ( " + st + " )";
+    if(loc && !/^(?:لا\s*شيء|لا-?شيء)$/i.test(loc)) chunk += " + ( " + loc + " )";
+    return base + chunk;
+  }
+
+  function rewriteIntoExisting(t, rows){
+    var map={}; rows.forEach(function(r){ if(r.code){ map[r.code]=r; map[r.code.toUpperCase()]=r; } });
+    var lines = t.split(/\r?\n/).map(function(line){
+      var m=line.match(codeRe); if(!m) return line;
+      var code=m[0];
+      var row=map[code]||map[code.toUpperCase()];
+      if(!row) return line;
+      var st=canonicalizeStatus(row.status), loc=row.location||'';
+      var clean=stripLineSuffix(line);
+      return renderLine(clean, st, loc);
+    });
+    return lines.join("\n");
+  }
+
+  function buildFromScratch(rows){
+    var recipient = readRecipient();
+    var deputy = readDeputy();
+    // counts
+    var fieldRows = rows.filter(function(r){ return canonicalizeStatus(r.status) !== 'خارج الخدمة'; });
+    var N = fieldRows.length + (recipient?1:0);
+    var offRows = rows.filter(function(r){ return canonicalizeStatus(r.status) === 'خارج الخدمة'; });
+    var M = offRows.length;
+
+    var out = [];
+    out.push("📌 استلام العمليات 📌");
+    out.push("");
+    out.push("المستلم : " + (recipient||""));
+    out.push("");
+    out.push("النائب : " + (deputy||""));
+    out.push("");
+    out.push("عدد و اسماء الوحدات الاسعافيه في الميدان :{" + N + "}");
+    // list field rows (exclude recipient from list)
+    rows.forEach(function(r){
+      var st=canonicalizeStatus(r.status), loc=r.location||'';
+      if(st==='خارج الخدمة') return;
+      var base=(r.name||"").trim();
+      if(r.code) base += (base?" | ":"") + r.code.trim();
+      if(!base) return;
+      out.push(renderLine(base, st, loc));
+    });
+    out.push("");
+    out.push("خارج الخدمة : (" + M + ")");
+    offRows.forEach(function(r){
+      var base=(r.name||"").trim();
+      if(r.code) base += (base?" | ":"") + r.code.trim();
+      if(base) out.push(base);
+    });
+    out.push("");
+    out.push("🎙️ تم استلام العمليات و جاهزون للتعامل مع البلاغات");
+    out.push("");
+    out.push("الملاحظات : تحديث");
+    return out.join("\n");
+  }
+
+  function ensureFinal(){
+    var area = document.querySelector('textarea') || document.querySelector('.result textarea');
+    if(!area) return;
+    var t = area.value || area.innerText || '';
+    var rows = parseRows();
+    if(t && /\bعدد\s*و\s*اسماء/.test(t)){
+      // Existing template -> rewrite in place
+      t = rewriteIntoExisting(t, rows);
+      // Update count
+      var fieldCount = rows.filter(function(r){ return canonicalizeStatus(r.status) !== 'خارج الخدمة'; }).length;
+      if(readRecipient()) fieldCount += 1;
+      t = t.replace(/(عدد\s*و\s*اسماء\s*الوحدات\s*الاسعافيه\s*في\s*الميدان\s*:\s*\{)\s*\d+\s*(\})/,
+                    "$1"+fieldCount+"$2");
+    }else{
+      // Build fresh
+      t = buildFromScratch(rows);
+    }
+    if(area.value!==undefined) area.value=t; else area.innerText=t;
+  }
+
+  function multiKick(){
+    // run several times to tolerate async generation
+    [0,200,500,900,1500].forEach(function(ms){ setTimeout(ensureFinal, ms); });
+  }
+
+  function hook(){
+    // any button clicks
+    document.addEventListener('click', function(e){
+      var b=e.target.closest('button');
+      if(!b) return;
+      var txt=(b.textContent||'').replace(/\s+/g,' ').trim();
+      if(/توليد\s*النص\s*النهائي|نسخ\s*النتيجة|نسخ/.test(txt)) multiKick();
+    }, true);
+  }
+  hook();
+  new MutationObserver(function(){ /* keep hooks alive */ }).observe(document.body,{childList:true,subtree:true});
+})();
+</script>
+
+</body>
+</html>
